@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Siber Intelligence v18 | Wallhack Fixed</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+    <style>
+        body { background: #000; margin: 0; overflow: hidden; font-family: 'Consolas', monospace; }
+        #wrapper { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+        
+        /* Video ve Canvas üst üste ve aynı boyutta olmalı */
+        #video, #output { 
+            position: absolute; 
+            top: 50%; left: 50%; 
+            transform-origin: center;
+        }
+
+        #output { z-index: 10; pointer-events: none; }
+        
+        .hud {
+            position: absolute; top: 10px; left: 10px; color: #00ff41;
+            background: rgba(0,0,0,0.7); padding: 10px; border: 1px solid #00ff41;
+            font-size: 11px; z-index: 100;
+        }
+
+        .controls {
+            position: absolute; bottom: 20px; width: 100%;
+            display: flex; justify-content: space-around; z-index: 100;
+        }
+
+        button { background: #00ff41; border: none; padding: 12px; font-weight: bold; border-radius: 5px; }
+        
+        /* Zoom Slider */
+        .zoom-slider {
+            position: absolute; right: 10px; top: 30%; height: 40%;
+            display: flex; flex-direction: column; z-index: 100;
+        }
+        input[type=range] { writing-mode: bt-lr; appearance: slider-vertical; height: 100%; }
+    </style>
+</head>
+<body>
+
+<div class="hud">
+    [V18_FINAL_HACK]<br>
+    TARGET_LOCK: <span style="color:white">ACTIVE</span><br>
+    ZOOM: <span id="z-val">1.0</span>x
+</div>
+
+<div class="zoom-slider">
+    <input type="range" id="zoom" min="1" max="5" step="0.1" value="1" oninput="applyZoom(this.value)">
+</div>
+
+<div class="controls">
+    <button onclick="switchCam()">KAMERA DEĞİŞTİR</button>
+</div>
+
+<div id="wrapper">
+    <video id="video" playsinline muted></video>
+    <canvas id="output"></canvas>
+</div>
+
+<script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('output');
+    const ctx = canvas.getContext('2d');
+    const zVal = document.getElementById('z-val');
+
+    let objModel, poseModel;
+    let currentMode = "environment";
+    let zoom = 1;
+
+    async function init() {
+        if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: currentMode, width: 640, height: 480 }
+        });
+        video.srcObject = stream;
+
+        await video.play();
+        
+        // Canvas ve Video boyutlarını eşitle
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        
+        // Ekranın ortasına hizala
+        const resize = () => {
+            const scale = Math.max(window.innerWidth / canvas.width, window.innerHeight / canvas.height);
+            video.style.transform = `translate(-50%, -50%) scale(${scale * zoom})`;
+            canvas.style.transform = `translate(-50%, -50%) scale(${scale * zoom})`;
+        };
+        window.onresize = resize;
+        resize();
+
+        if(!objModel) objModel = await cocoSsd.load({base: 'mobilenet_v2'});
+        if(!poseModel) poseModel = await poseDetection.createDetector(
+            poseDetection.SupportedModels.MoveNet,
+            { modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING }
+        );
+
+        detect();
+    }
+
+    function applyZoom(v) {
+        zoom = v;
+        zVal.innerText = v;
+        window.onresize(); // Yeniden boyutlandır
+    }
+
+    function switchCam() {
+        currentMode = currentMode === "user" ? "environment" : "user";
+        init();
+    }
+
+    async function detect() {
+        // Nesneler ve Pozlar
+        const [poses, objects] = await Promise.all([
+            poseModel.estimatePoses(video),
+            objModel.detect(video)
+        ]);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 1. ARAÇLAR VE UÇAKLAR (KARE WALLHACK)
+        objects.forEach(obj => {
+            const targets = ['car', 'airplane', 'truck', 'bus', 'bird', 'cell phone'];
+            if (targets.includes(obj.class) && obj.score > 0.4) {
+                ctx.strokeStyle = obj.class === 'airplane' || obj.class === 'bird' ? "#ff0055" : "#00e5ff";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(obj.bbox[0], obj.bbox[1], obj.bbox[2], obj.bbox[3]);
+                
+                ctx.fillStyle = ctx.strokeStyle;
+                ctx.font = "12px Arial";
+                ctx.fillText(obj.class.toUpperCase(), obj.bbox[0], obj.bbox[1] - 5);
+            }
+        });
+
+        // 2. İNSANLAR (İSKELET WALLHACK)
+        poses.forEach(pose => {
+            if (pose.keypoints[0].score > 0.4) {
+                ctx.strokeStyle = "#00ff41";
+                ctx.lineWidth = 2;
+                const pairs = poseDetection.util.getAdjacentPairs(poseDetection.SupportedModels.MoveNet);
+                pairs.forEach(([i, j]) => {
+                    const kp1 = pose.keypoints[i];
+                    const kp2 = pose.keypoints[j];
+                    if (kp1.score > 0.3 && kp2.score > 0.3) {
+                        ctx.beginPath();
+                        ctx.moveTo(kp1.x, kp1.y);
+                        ctx.lineTo(kp2.x, kp2.y);
+                        ctx.stroke();
+                    }
+                });
+            }
+        });
+
+        requestAnimationFrame(detect);
+    }
+
+    window.onload = init;
+</script>
+</body>
+</html>
